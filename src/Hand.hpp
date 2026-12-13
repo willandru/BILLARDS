@@ -4,10 +4,12 @@
 enum class HandPose {
     Relaxed,
     CueGrip,
-    ChalkGrip
+    ChalkGrip,
+    Bridge
 };
 
 class Hand {
 public:
-    static void build(MeshData& mesh,bool right,HandPose pose);
+    static void build(
+        MeshData& mesh,bool right,HandPose pose);
 };
