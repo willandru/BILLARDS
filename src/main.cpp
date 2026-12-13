@@ -11,6 +11,7 @@
 #include "Chalk.hpp"
 #include "Player.hpp"
 #include "Physics.hpp"
+#include "Shooting.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
@@ -64,9 +65,12 @@ const vec3 lights[4] = vec3[4](
     vec3(2.5,2.30,0.75)
 );
 
-vec3 calculateLight(vec3 lightPosition,vec3 N,vec3 V) {
+vec3 calculateLight(
+    vec3 lightPosition,vec3 N,vec3 V) {
+
     vec3 delta = lightPosition-fragPosition;
     float d2 = max(dot(delta,delta),0.0001);
+
     vec3 L = delta*inversesqrt(d2);
     vec3 H = normalize(L+V);
 
@@ -94,6 +98,7 @@ void main() {
 
     result = result/(result+vec3(1.0));
     result = pow(result,vec3(1.0/2.2));
+
     FragColor = vec4(result,1.0);
 }
 )";
@@ -105,9 +110,30 @@ static bool keyPressed(
         glfwGetKey(window,key)==GLFW_PRESS;
 
     bool pressed = current && !previous;
+
     previous = current;
 
     return pressed;
+}
+
+static const char* shootingStateName(
+    ShootingState state) {
+
+    switch (state) {
+        case ShootingState::Standing:
+            return "Standing";
+
+        case ShootingState::Entering:
+            return "Entering";
+
+        case ShootingState::Aiming:
+            return "Aiming";
+
+        case ShootingState::Exiting:
+            return "Exiting";
+    }
+
+    return "Unknown";
 }
 
 int main() {
@@ -117,8 +143,11 @@ int main() {
         constexpr float roomHeight = 3.0f;
 
         Window window(1280,720,"Billards");
+
         Camera camera;
-        Shader shader(vertexShaderSource,fragmentShaderSource);
+        Shader shader(
+            vertexShaderSource,
+            fragmentShaderSource);
 
         const glm::vec3 caromPosition(-2.5f,0,0);
         const glm::vec3 poolPosition(2.5f,0,0);
@@ -142,10 +171,12 @@ int main() {
             roomWidth,roomLength,0.25f);
 
         collision.addObstacle(
-            carom.getCenter(),carom.getOuterSize());
+            carom.getCenter(),
+            carom.getOuterSize());
 
         collision.addObstacle(
-            pool.getCenter(),pool.getOuterSize());
+            pool.getCenter(),
+            pool.getOuterSize());
 
         MeshData data;
 
@@ -158,18 +189,22 @@ int main() {
 
         std::vector<Ball> balls =
             BallFactory::threeCushion(
-                caromPosition,caromConfig.height);
+                caromPosition,
+                caromConfig.height);
 
         const std::size_t caromCount = balls.size();
 
         std::vector<Ball> poolBalls =
             BallFactory::eightBall(
-                poolPosition,poolConfig.height);
+                poolPosition,
+                poolConfig.height);
 
         const std::size_t poolCount = poolBalls.size();
 
         balls.insert(
-            balls.end(),poolBalls.begin(),poolBalls.end());
+            balls.end(),
+            poolBalls.begin(),
+            poolBalls.end());
 
         BallRenderer ballRenderer;
 
@@ -215,27 +250,51 @@ int main() {
         Player player(
             rack.createCues(),
             Chalk::create(
-                caromPosition,caromConfig.height,
-                poolPosition,poolConfig.height),
+                caromPosition,
+                caromConfig.height,
+                poolPosition,
+                poolConfig.height),
             std::move(surfaces));
+
+        ShootingConfig shootingConfig;
+
+        shootingConfig.maximumDistance = 0.85f;
+        shootingConfig.maximumBallDistance = 2.50f;
+        shootingConfig.eyeHeightAboveCloth = 0.25f;
+        shootingConfig.transitionSpeed = 9.0f;
+
+        Shooting shooting(shootingConfig);
+
+        shooting.addTable(
+            caromPosition,
+            caromConfig,
+            0);
+
+        shooting.addTable(
+            poolPosition,
+            poolConfig,
+            3);
 
         std::cout
             << "Billards initialized successfully\n"
-            << "OpenGL: " << glGetString(GL_VERSION) << '\n'
-            << "Static vertices: " << data.vertices.size() << '\n'
-            << "Static triangles: " << data.indices.size()/3 << '\n'
-            << "Billiard balls: " << balls.size() << '\n'
+            << "OpenGL: "
+            << glGetString(GL_VERSION) << '\n'
+            << "Static vertices: "
+            << data.vertices.size() << '\n'
+            << "Static triangles: "
+            << data.indices.size()/3 << '\n'
+            << "Billiard balls: "
+            << balls.size() << '\n'
             << "Cues: 6\n"
             << "Chalks: 3\n"
             << "Physics frequency: 480 Hz\n"
-            << "Physics solver iterations: "
-            << physicsConfig.solverIterations << '\n'
             << "\nControls:\n"
             << "1: Carom test shot\n"
             << "2: Pool break shot\n"
             << "3: Carom side spin test\n"
             << "R: Reset balls\n"
-            << "F: Accessory interaction\n";
+            << "F: Accessory interaction\n"
+            << "Right mouse: Shooting stance\n";
 
         MeshData{}.vertices.swap(data.vertices);
         MeshData{}.indices.swap(data.indices);
@@ -272,6 +331,7 @@ int main() {
             float dt = static_cast<float>(frameDt);
 
             lastTime = now;
+
             window.pollEvents();
 
             if (glfwGetKey(handle,GLFW_KEY_ESCAPE)
@@ -281,39 +341,51 @@ int main() {
                     handle,GLFW_TRUE);
             }
 
-            if (keyPressed(handle,GLFW_KEY_V,previousV)) {
+            if (keyPressed(
+                handle,GLFW_KEY_V,previousV)) {
+
                 vsync = !vsync;
+
                 glfwSwapInterval(vsync ? 1 : 0);
             }
 
-            if (keyPressed(handle,GLFW_KEY_R,previousR)) {
-                physics.reset();
-                std::cout << "Balls reset\n";
-            }
+            bool resetPressed =
+                keyPressed(handle,GLFW_KEY_R,previousR);
 
-            // Temporary carom shot.
-            if (keyPressed(handle,GLFW_KEY_1,previous1)) {
-                if (!physics.isMoving(0)) {
+            bool caromPressed =
+                keyPressed(handle,GLFW_KEY_1,previous1);
+
+            bool poolPressed =
+                keyPressed(handle,GLFW_KEY_2,previous2);
+
+            bool spinPressed =
+                keyPressed(handle,GLFW_KEY_3,previous3);
+
+            if (!shooting.isActive()) {
+                if (resetPressed) {
+                    physics.reset();
+                    std::cout << "Balls reset\n";
+                }
+
+                if (caromPressed &&
+                    !physics.isMoving(0)) {
+
                     glm::vec3 direction =
                         glm::normalize(
-                            glm::vec3(0.18f,0.0f,-1.42f));
+                            glm::vec3(
+                                0.18f,0.0f,-1.42f));
 
                     constexpr float speed = 3.0f;
 
                     glm::vec3 impulse =
                         direction*balls[0].mass*speed;
 
-                    if (physics.strike(0,impulse)) {
-                        std::cout
-                            << "Carom shot: "
-                            << speed << " m/s\n";
-                    }
+                    physics.strike(0,impulse);
                 }
-            }
 
-            // Temporary pool break.
-            if (keyPressed(handle,GLFW_KEY_2,previous2)) {
-                if (!physics.isMoving(1)) {
+                if (poolPressed &&
+                    !physics.isMoving(1)) {
+
                     glm::vec3 direction(0,0,-1);
 
                     constexpr float speed = 5.0f;
@@ -322,20 +394,16 @@ int main() {
                         direction*
                         balls[caromCount].mass*speed;
 
-                    if (physics.strike(3,impulse)) {
-                        std::cout
-                            << "Pool break: "
-                            << speed << " m/s\n";
-                    }
+                    physics.strike(3,impulse);
                 }
-            }
 
-            // Temporary side-spin shot.
-            if (keyPressed(handle,GLFW_KEY_3,previous3)) {
-                if (!physics.isMoving(0)) {
+                if (spinPressed &&
+                    !physics.isMoving(0)) {
+
                     glm::vec3 direction =
                         glm::normalize(
-                            glm::vec3(0.65f,0,-1.0f));
+                            glm::vec3(
+                                0.65f,0.0f,-1.0f));
 
                     glm::vec3 lateral =
                         glm::normalize(
@@ -354,24 +422,30 @@ int main() {
                     glm::vec3 impulse =
                         direction*balls[0].mass*speed;
 
-                    if (physics.strike(
-                        0,impulse,offset)) {
-
-                        std::cout
-                            << "Carom side-spin shot\n";
-                    }
+                    physics.strike(0,impulse,offset);
                 }
             }
 
-            glm::vec3 previous = camera.getPosition();
-
-            camera.update(handle,dt);
-
-            camera.setPosition(
-                collision.resolve(
-                    previous,camera.getPosition()));
-
             physics.update(frameDt);
+
+            shooting.update(
+                handle,
+                camera,
+                balls,
+                player.hasCue(),
+                dt);
+
+            if (!shooting.isActive()) {
+                glm::vec3 previous =
+                    camera.getPosition();
+
+                camera.update(handle,dt);
+
+                camera.setPosition(
+                    collision.resolve(
+                        previous,
+                        camera.getPosition()));
+            }
 
             int framebufferWidth;
             int framebufferHeight;
@@ -411,19 +485,26 @@ int main() {
                 GL_DEPTH_BUFFER_BIT);
 
             shader.use();
+
             shader.setMat4("view",view);
             shader.setMat4("projection",projection);
 
             shader.setVec3(
-                "cameraPosition",cameraPosition);
+                "cameraPosition",
+                cameraPosition);
 
             scene.draw();
 
             ballRenderer.draw(
-                balls,view,projection,cameraPosition);
+                balls,
+                view,
+                projection,
+                cameraPosition);
 
             player.draw(
-                view,projection,cameraPosition);
+                view,
+                projection,
+                cameraPosition);
 
             window.swapBuffers();
 
@@ -458,7 +539,10 @@ int main() {
                     << " | Cue: "
                     << (player.hasCue()?"YES":"NO")
                     << " | Chalk: "
-                    << (player.hasChalk()?"YES":"NO");
+                    << (player.hasChalk()?"YES":"NO")
+                    << " | Stance: "
+                    << shootingStateName(
+                        shooting.getState());
 
                 glfwSetWindowTitle(
                     handle,title.str().c_str());

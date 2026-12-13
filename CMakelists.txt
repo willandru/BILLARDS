@@ -46,6 +46,7 @@ add_executable(Billards
     src/Interaction.cpp
     src/Player.cpp
     src/Physics.cpp
+    src/Shooting.cpp
 )
 
 target_include_directories(Billards PRIVATE src)
