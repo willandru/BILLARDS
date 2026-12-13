@@ -25,19 +25,26 @@ public:
         yaw = 0.0f;
         pitch = elevation;
         contact = glm::vec2(0.0f);
-        glfwGetCursorPos(window,&lastX,&lastY);
+        synchronizeMouse(window);
     }
 
     void end() {
         active = false;
     }
 
+    void synchronizeMouse(GLFWwindow* window) {
+        glfwGetCursorPos(window,&lastX,&lastY);
+    }
+
     void update(GLFWwindow* window,float dt) {
         if (!active) return;
+
         double x,y;
         glfwGetCursorPos(window,&x,&y);
+
         float dx = static_cast<float>(x-lastX);
         float dy = static_cast<float>(lastY-y);
+
         lastX = x;
         lastY = y;
 

@@ -14,6 +14,7 @@
 #include "Shooting.hpp"
 #include "ShootingPose.hpp"
 #include "AimController.hpp"
+#include "StrokeController.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
@@ -126,7 +127,6 @@ int main() {
         constexpr float roomWidth = 10.0f;
         constexpr float roomLength = 8.0f;
         constexpr float roomHeight = 3.0f;
-
         Window window(1280,720,"Billards");
         Camera camera;
         Shader shader(
@@ -134,27 +134,22 @@ int main() {
 
         const glm::vec3 caromPosition(-2.5f,0,0);
         const glm::vec3 poolPosition(2.5f,0,0);
-
         const TableConfig caromConfig =
             TableConfig::threeCushion();
-
         const TableConfig poolConfig =
             TableConfig::eightBall();
 
         Room room(roomWidth,roomLength,roomHeight);
         Table carom(caromPosition,caromConfig);
         Table pool(poolPosition,poolConfig);
-
         CueRack rack({
             0.0f,0.35f,-roomLength*0.5f+0.005f
         });
 
         Collision collision(
             roomWidth,roomLength,0.25f);
-
         collision.addObstacle(
             carom.getCenter(),carom.getOuterSize());
-
         collision.addObstacle(
             pool.getCenter(),pool.getOuterSize());
 
@@ -216,10 +211,8 @@ int main() {
         Player player(
             rack.createCues(),
             Chalk::create(
-                caromPosition,
-                caromConfig.height,
-                poolPosition,
-                poolConfig.height),
+                caromPosition,caromConfig.height,
+                poolPosition,poolConfig.height),
             std::move(surfaces));
 
         ShootingConfig shootingConfig;
@@ -247,9 +240,22 @@ int main() {
 
         AimController aim(aimConfig);
 
+        StrokeConfig strokeConfig;
+        strokeConfig.sensitivity = 0.00075f;
+        strokeConfig.maximumRetraction = 0.25f;
+        strokeConfig.maximumVelocity = 6.0f;
+        strokeConfig.minimumVelocity = 0.05f;
+        strokeConfig.restitution = 0.75f;
+        strokeConfig.returnSpeed = 15.0f;
+
+        StrokeController stroke(strokeConfig);
+
         ShootingPose currentPose;
         glm::vec3 aimOrigin(0.0f);
+
         bool aimBlocked = false;
+        bool previousShooting = false;
+        bool previousStrokeButton = false;
 
         std::cout
             << "Billards initialized successfully\n"
@@ -272,7 +278,12 @@ int main() {
             << "Mouse Y: Cue elevation\n"
             << "W/S: Vertical contact offset\n"
             << "A/D: Horizontal contact offset\n"
-            << "C: Center contact point\n";
+            << "C: Center contact point\n"
+            << "\nStroke controls:\n"
+            << "Hold left mouse: Stroke mode\n"
+            << "Mouse backward: Retract cue\n"
+            << "Mouse forward: Strike ball\n"
+            << "Release left mouse: Return to aiming\n";
 
         MeshData{}.vertices.swap(data.vertices);
         MeshData{}.indices.swap(data.indices);
@@ -292,7 +303,6 @@ int main() {
         bool previous2 = false;
         bool previous3 = false;
         bool previousR = false;
-        bool previousShooting = false;
 
         glfwSwapInterval(1);
 
@@ -337,6 +347,7 @@ int main() {
             if (!shooting.isActive()) {
                 if (resetPressed) {
                     physics.reset();
+                    stroke.reset();
                     std::cout << "Balls reset\n";
                 }
 
@@ -361,7 +372,8 @@ int main() {
                         glm::vec3(0.65f,0.0f,-1.0f));
 
                     glm::vec3 lateral = glm::normalize(
-                        glm::cross(glm::vec3(0,1,0),direction));
+                        glm::cross(
+                            glm::vec3(0,1,0),direction));
 
                     float radius = balls[0].radius;
 
@@ -375,10 +387,17 @@ int main() {
                 }
             }
 
+            // Advance the existing billiard simulation.
             physics.update(frameDt);
 
             bool canAim =
                 player.hasCue() && !player.hasChalk();
+
+            // Prevent repeated strikes in the same stance.
+            if (stroke.hasImpacted() &&
+                shooting.isActive()) {
+                canAim = false;
+            }
 
             shooting.update(
                 handle,camera,balls,canAim,dt);
@@ -387,11 +406,13 @@ int main() {
                 shooting.getState()==ShootingState::Entering ||
                 shooting.getState()==ShootingState::Aiming;
 
+            // Initialize a new shooting session.
             if (poseActive && !previousShooting) {
                 currentPose = ShootingPose{};
                 aimOrigin = camera.getPosition();
                 aimBlocked = false;
                 aim.end();
+                stroke.reset();
 
                 const Ball* cueBall =
                     findBall(balls,shooting.getCueBallId());
@@ -425,6 +446,13 @@ int main() {
                 }
             }
 
+            ShootingPose renderPose = currentPose;
+
+            bool strokeButton =
+                glfwGetMouseButton(
+                    handle,GLFW_MOUSE_BUTTON_LEFT)
+                    ==GLFW_PRESS;
+
             if (shooting.isAiming()) {
                 if (!aim.isActive()) {
                     aim.begin(
@@ -432,8 +460,6 @@ int main() {
                         currentPose.valid ?
                         currentPose.elevation : 5.0f);
                 }
-
-                aim.update(handle,dt);
 
                 const Ball* cueBall =
                     findBall(balls,shooting.getCueBallId());
@@ -450,29 +476,89 @@ int main() {
                         tableIndex==0 ?
                         caromConfig : poolConfig;
 
-                    ShootingPose candidate =
-                        ShootingPose::calculate(
-                            *cueBall,
-                            aimOrigin,
-                            origin,
-                            config,
-                            aim.getYaw(),
-                            aim.getElevation(),
-                            aim.getContact());
+                    if (!strokeButton) {
+                        // Prevent cursor jumps after a stroke.
+                        if (previousStrokeButton)
+                            aim.synchronizeMouse(handle);
 
-                    aimBlocked = !candidate.valid;
+                        aim.update(handle,dt);
 
-                    if (candidate.valid)
-                        currentPose = candidate;
+                        ShootingPose candidate =
+                            ShootingPose::calculate(
+                                *cueBall,
+                                aimOrigin,
+                                origin,
+                                config,
+                                aim.getYaw(),
+                                aim.getElevation(),
+                                aim.getContact());
+
+                        aimBlocked = !candidate.valid;
+
+                        if (candidate.valid)
+                            currentPose = candidate;
+
+                        // Return the cue without striking.
+                        stroke.update(
+                            handle,currentPose,*cueBall,
+                            physics,tableIndex,dt);
+
+                    } else {
+                        // Freeze all aiming variables.
+                        aim.synchronizeMouse(handle);
+
+                        if (!aimBlocked &&
+                            currentPose.valid) {
+
+                            bool impact = stroke.update(
+                                handle,
+                                currentPose,
+                                *cueBall,
+                                physics,
+                                tableIndex,dt);
+
+                            if (impact) {
+                                std::cout
+                                    << "\n--- BALL IMPACT ---\n"
+                                    << "Ball ID: "
+                                    << cueBall->id << '\n'
+                                    << "Cue speed: "
+                                    << stroke.getLastImpactVelocity()
+                                    << " m/s\n"
+                                    << "Impulse: "
+                                    << stroke.getLastImpulse()
+                                    << " N.s\n"
+                                    << "Ball speed: "
+                                    << glm::length(cueBall->velocity)
+                                    << " m/s\n"
+                                    << "Angular speed: "
+                                    << glm::length(
+                                        cueBall->angularVelocity)
+                                    << " rad/s\n"
+                                    << "Contact X: "
+                                    << currentPose.contact.x << '\n'
+                                    << "Contact Y: "
+                                    << currentPose.contact.y << '\n'
+                                    << "-------------------\n";
+                            }
+                        }
+                    }
+
+                    // Move the cue and right hand only.
+                    renderPose = stroke.apply(currentPose);
                 }
             } else {
                 aim.end();
+
+                if (!shooting.isActive())
+                    stroke.reset();
             }
 
+            previousStrokeButton = strokeButton;
             previousShooting = poseActive;
 
             player.setShootingPose(
-                currentPose,poseActive,dt);
+                renderPose,poseActive,dt);
 
             if (!shooting.isActive()) {
                 glm::vec3 previous =
@@ -570,6 +656,8 @@ int main() {
 
                     if (currentPose.valid) {
                         title
+                            << " | Mode: "
+                            << (strokeButton?"STROKE":"AIM")
                             << " | Yaw: "
                             << currentPose.azimuth
                             << " deg"
@@ -579,7 +667,13 @@ int main() {
                             << " | Contact X: "
                             << currentPose.contact.x
                             << " | Contact Y: "
-                            << currentPose.contact.y;
+                            << currentPose.contact.y
+                            << " | Stroke: "
+                            << stroke.getDisplacement()*100.0f
+                            << " cm"
+                            << " | Speed: "
+                            << stroke.getVelocity()
+                            << " m/s";
                     }
                 }
 
@@ -594,8 +688,7 @@ int main() {
         return 0;
 
     } catch (const std::exception& e) {
-        std::cerr
-            << "Fatal error: "
+        std::cerr << "Fatal error: "
             << e.what() << '\n';
         return 1;
     }
