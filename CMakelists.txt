@@ -33,6 +33,12 @@ add_executable(Billards
     src/Collision.cpp
     src/Ball.cpp
     src/BallRenderer.cpp
+    src/Cue.cpp
+    src/CueRack.cpp
+    src/Chalk.cpp
+    src/Hand.cpp
+    src/Interaction.cpp
+    src/Player.cpp
 )
 
 target_include_directories(Billards PRIVATE src)

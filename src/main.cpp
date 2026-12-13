@@ -7,12 +7,16 @@
 #include "Collision.hpp"
 #include "Ball.hpp"
 #include "BallRenderer.hpp"
+#include "CueRack.hpp"
+#include "Chalk.hpp"
+#include "Player.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
 #include <sstream>
 #include <exception>
 #include <vector>
+#include <utility>
 
 static const char* vertexShaderSource = R"(
 #version 330 core
@@ -64,11 +68,13 @@ vec3 calculateLight(vec3 lightPosition,vec3 N,vec3 V) {
     float d2 = max(dot(delta,delta),0.0001);
     vec3 L = delta*inversesqrt(d2);
     vec3 H = normalize(L+V);
+
     float diffuse = max(dot(N,L),0.0);
     float specular = 0.0;
 
     if (diffuse>0.0)
-        specular = pow(max(dot(N,H),0.0),shininess)*specularStrength;
+        specular = pow(max(dot(N,H),0.0),shininess)
+            *specularStrength;
 
     float attenuation = 1.0/(1.0+0.35*d2);
     vec3 lightColor = vec3(1.0,0.96,0.90);
@@ -101,8 +107,8 @@ int main() {
         Camera camera;
         Shader shader(vertexShaderSource,fragmentShaderSource);
 
-        const glm::vec3 caromPosition(-2.5f,0.0f,0.0f);
-        const glm::vec3 poolPosition(2.5f,0.0f,0.0f);
+        const glm::vec3 caromPosition(-2.5f,0,0);
+        const glm::vec3 poolPosition(2.5f,0,0);
 
         const TableConfig caromConfig = TableConfig::threeCushion();
         const TableConfig poolConfig = TableConfig::eightBall();
@@ -110,6 +116,8 @@ int main() {
         Room room(roomWidth,roomLength,roomHeight);
         Table carom(caromPosition,caromConfig);
         Table pool(poolPosition,poolConfig);
+
+        CueRack rack({0.0f,0.35f,-roomLength*0.5f+0.005f});
 
         Collision collision(roomWidth,roomLength,0.25f);
         collision.addObstacle(carom.getCenter(),carom.getOuterSize());
@@ -119,6 +127,8 @@ int main() {
         room.build(data);
         carom.build(data);
         pool.build(data);
+        rack.build(data);
+
         Mesh scene(data);
 
         std::vector<Ball> balls =
@@ -131,12 +141,30 @@ int main() {
 
         BallRenderer ballRenderer;
 
+        std::vector<ChalkSurface> surfaces =
+            ChalkPlacement::createSurfaces(caromPosition,caromConfig);
+
+        std::vector<ChalkSurface> poolSurfaces =
+            ChalkPlacement::createSurfaces(poolPosition,poolConfig);
+
+        surfaces.insert(surfaces.end(),
+            poolSurfaces.begin(),poolSurfaces.end());
+
+        Player player(
+            rack.createCues(),
+            Chalk::create(
+                caromPosition,caromConfig.height,
+                poolPosition,poolConfig.height),
+            std::move(surfaces));
+
         std::cout << "Billards initialized successfully\n"
                   << "OpenGL: " << glGetString(GL_VERSION) << '\n'
                   << "Static vertices: " << data.vertices.size() << '\n'
                   << "Static triangles: " << data.indices.size()/3 << '\n'
                   << "Billiard balls: " << balls.size() << '\n'
-                  << "Draw calls: 2\n";
+                  << "Cues: 6\n"
+                  << "Chalks: 3\n"
+                  << "Interaction: F\n";
 
         MeshData{}.vertices.swap(data.vertices);
         MeshData{}.indices.swap(data.indices);
@@ -149,8 +177,10 @@ int main() {
         glDisable(GL_FRAMEBUFFER_SRGB);
 
         GLFWwindow* handle = window.getHandle();
+
         bool vsync = true;
         bool previousV = false;
+
         glfwSwapInterval(1);
 
         double lastTime = glfwGetTime();
@@ -159,29 +189,37 @@ int main() {
 
         while (!window.shouldClose()) {
             double now = glfwGetTime();
+
             float dt = std::clamp(
                 static_cast<float>(now-lastTime),0.0f,0.10f);
-            lastTime = now;
 
+            lastTime = now;
             window.pollEvents();
 
             if (glfwGetKey(handle,GLFW_KEY_ESCAPE)==GLFW_PRESS)
                 glfwSetWindowShouldClose(handle,GLFW_TRUE);
 
-            bool currentV = glfwGetKey(handle,GLFW_KEY_V)==GLFW_PRESS;
+            bool currentV =
+                glfwGetKey(handle,GLFW_KEY_V)==GLFW_PRESS;
+
             if (currentV && !previousV) {
                 vsync = !vsync;
                 glfwSwapInterval(vsync ? 1 : 0);
             }
+
             previousV = currentV;
 
             glm::vec3 previous = camera.getPosition();
+
             camera.update(handle,dt);
+
             camera.setPosition(
                 collision.resolve(previous,camera.getPosition()));
 
             int framebufferWidth,framebufferHeight;
-            glfwGetFramebufferSize(handle,&framebufferWidth,&framebufferHeight);
+
+            glfwGetFramebufferSize(handle,
+                &framebufferWidth,&framebufferHeight);
 
             if (framebufferWidth==0 || framebufferHeight==0) {
                 glfwWaitEventsTimeout(0.05);
@@ -195,6 +233,8 @@ int main() {
             glm::mat4 projection = camera.getProjectionMatrix(aspect);
             glm::vec3 cameraPosition = camera.getPosition();
 
+            player.update(handle,view,dt);
+
             glClearColor(0.035f,0.035f,0.04f,1.0f);
             glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 
@@ -202,25 +242,32 @@ int main() {
             shader.setMat4("view",view);
             shader.setMat4("projection",projection);
             shader.setVec3("cameraPosition",cameraPosition);
+
             scene.draw();
 
             ballRenderer.draw(balls,view,projection,cameraPosition);
+
+            player.draw(view,projection,cameraPosition);
 
             window.swapBuffers();
             ++frames;
 
             double elapsed = glfwGetTime()-fpsTimer;
+
             if (elapsed>=1.0) {
                 double fps = frames/elapsed;
+
                 std::ostringstream title;
 
                 title << "Billards | FPS: " << static_cast<int>(fps)
                       << " | " << std::fixed << std::setprecision(2)
                       << 1000.0/fps << " ms"
                       << " | VSync: " << (vsync?"ON":"OFF")
-                      << " | Draw calls: 2";
+                      << " | Cue: " << (player.hasCue()?"YES":"NO")
+                      << " | Chalk: " << (player.hasChalk()?"YES":"NO");
 
                 glfwSetWindowTitle(handle,title.str().c_str());
+
                 frames = 0;
                 fpsTimer = glfwGetTime();
             }
