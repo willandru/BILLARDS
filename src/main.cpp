@@ -5,11 +5,14 @@
 #include "Table.hpp"
 #include "Room.hpp"
 #include "Collision.hpp"
+#include "Ball.hpp"
+#include "BallRenderer.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
 #include <sstream>
 #include <exception>
+#include <vector>
 
 static const char* vertexShaderSource = R"(
 #version 330 core
@@ -34,7 +37,7 @@ void main() {
     materialColor = aColor;
     specularStrength = aSpecular;
     shininess = aShininess;
-    gl_Position = projection * view * vec4(aPosition,1.0);
+    gl_Position = projection*view*vec4(aPosition,1.0);
 }
 )";
 
@@ -51,9 +54,9 @@ uniform vec3 cameraPosition;
 
 const vec3 lights[4] = vec3[4](
     vec3(-2.5,2.30,-0.75),
-    vec3(-2.5,2.30, 0.75),
-    vec3( 2.5,2.30,-0.75),
-    vec3( 2.5,2.30, 0.75)
+    vec3(-2.5,2.30,0.75),
+    vec3(2.5,2.30,-0.75),
+    vec3(2.5,2.30,0.75)
 );
 
 vec3 calculateLight(vec3 lightPosition,vec3 N,vec3 V) {
@@ -64,11 +67,12 @@ vec3 calculateLight(vec3 lightPosition,vec3 N,vec3 V) {
     float diffuse = max(dot(N,L),0.0);
     float specular = 0.0;
 
-    if (diffuse > 0.0)
+    if (diffuse>0.0)
         specular = pow(max(dot(N,H),0.0),shininess)*specularStrength;
 
     float attenuation = 1.0/(1.0+0.35*d2);
     vec3 lightColor = vec3(1.0,0.96,0.90);
+
     return attenuation*lightColor*
         (materialColor*diffuse*1.4+vec3(specular));
 }
@@ -97,9 +101,15 @@ int main() {
         Camera camera;
         Shader shader(vertexShaderSource,fragmentShaderSource);
 
+        const glm::vec3 caromPosition(-2.5f,0.0f,0.0f);
+        const glm::vec3 poolPosition(2.5f,0.0f,0.0f);
+
+        const TableConfig caromConfig = TableConfig::threeCushion();
+        const TableConfig poolConfig = TableConfig::eightBall();
+
         Room room(roomWidth,roomLength,roomHeight);
-        Table carom({-2.5f,0,0},TableConfig::threeCushion());
-        Table pool({2.5f,0,0},TableConfig::eightBall());
+        Table carom(caromPosition,caromConfig);
+        Table pool(poolPosition,poolConfig);
 
         Collision collision(roomWidth,roomLength,0.25f);
         collision.addObstacle(carom.getCenter(),carom.getOuterSize());
@@ -111,11 +121,22 @@ int main() {
         pool.build(data);
         Mesh scene(data);
 
+        std::vector<Ball> balls =
+            BallFactory::threeCushion(caromPosition,caromConfig.height);
+
+        std::vector<Ball> poolBalls =
+            BallFactory::eightBall(poolPosition,poolConfig.height);
+
+        balls.insert(balls.end(),poolBalls.begin(),poolBalls.end());
+
+        BallRenderer ballRenderer;
+
         std::cout << "Billards initialized successfully\n"
                   << "OpenGL: " << glGetString(GL_VERSION) << '\n'
-                  << "Vertices: " << data.vertices.size() << '\n'
-                  << "Triangles: " << data.indices.size()/3 << '\n'
-                  << "Static draw calls: 1\n";
+                  << "Static vertices: " << data.vertices.size() << '\n'
+                  << "Static triangles: " << data.indices.size()/3 << '\n'
+                  << "Billiard balls: " << balls.size() << '\n'
+                  << "Draw calls: 2\n";
 
         MeshData{}.vertices.swap(data.vertices);
         MeshData{}.indices.swap(data.indices);
@@ -167,16 +188,24 @@ int main() {
                 continue;
             }
 
+            float aspect =
+                static_cast<float>(framebufferWidth)/framebufferHeight;
+
+            glm::mat4 view = camera.getViewMatrix();
+            glm::mat4 projection = camera.getProjectionMatrix(aspect);
+            glm::vec3 cameraPosition = camera.getPosition();
+
             glClearColor(0.035f,0.035f,0.04f,1.0f);
             glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
 
             shader.use();
-            shader.setMat4("view",camera.getViewMatrix());
-            shader.setMat4("projection",camera.getProjectionMatrix(
-                static_cast<float>(framebufferWidth)/framebufferHeight));
-            shader.setVec3("cameraPosition",camera.getPosition());
-
+            shader.setMat4("view",view);
+            shader.setMat4("projection",projection);
+            shader.setVec3("cameraPosition",cameraPosition);
             scene.draw();
+
+            ballRenderer.draw(balls,view,projection,cameraPosition);
+
             window.swapBuffers();
             ++frames;
 
@@ -184,17 +213,19 @@ int main() {
             if (elapsed>=1.0) {
                 double fps = frames/elapsed;
                 std::ostringstream title;
+
                 title << "Billards | FPS: " << static_cast<int>(fps)
                       << " | " << std::fixed << std::setprecision(2)
                       << 1000.0/fps << " ms"
                       << " | VSync: " << (vsync?"ON":"OFF")
-                      << " | Draw calls: 1";
+                      << " | Draw calls: 2";
 
                 glfwSetWindowTitle(handle,title.str().c_str());
                 frames = 0;
                 fpsTimer = glfwGetTime();
             }
         }
+
         return 0;
     } catch (const std::exception& e) {
         std::cerr << "Fatal error: " << e.what() << '\n';

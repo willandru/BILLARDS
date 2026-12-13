@@ -31,7 +31,15 @@ add_executable(Billards
     src/Table.cpp
     src/Room.cpp
     src/Collision.cpp
+    src/Ball.cpp
+    src/BallRenderer.cpp
 )
 
 target_include_directories(Billards PRIVATE src)
-target_link_libraries(Billards PRIVATE glfw glad glm_headers OpenGL::GL)
+
+target_link_libraries(Billards PRIVATE
+    glfw
+    glad
+    glm_headers
+    OpenGL::GL
+)
