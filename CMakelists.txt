@@ -1,12 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
-
 project(Billards LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# GLFW
 set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -14,39 +12,26 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 
 add_subdirectory(externals/glfw-3.4)
 
-# GLAD
-add_library(glad STATIC
-    externals/glad/src/glad.c
-)
+add_library(glad STATIC externals/glad/src/glad.c)
+target_include_directories(glad PUBLIC externals/glad/include)
 
-target_include_directories(glad PUBLIC
-    externals/glad/include
-)
-
-# GLM
 add_library(glm_headers INTERFACE)
+target_include_directories(glm_headers INTERFACE externals/glm)
 
-target_include_directories(glm_headers INTERFACE
-    externals/glm
-)
-
-# OpenGL
 find_package(OpenGL REQUIRED)
 
-# Executable
 add_executable(Billards
     src/main.cpp
     src/Window.cpp
     src/Camera.cpp
     src/Shader.cpp
     src/Grid.cpp
+    src/Mesh.cpp
+    src/Geometry.cpp
+    src/Table.cpp
+    src/Room.cpp
+    src/Collision.cpp
 )
 
 target_include_directories(Billards PRIVATE src)
-
-target_link_libraries(Billards PRIVATE
-    glfw
-    glad
-    glm_headers
-    OpenGL::GL
-)
+target_link_libraries(Billards PRIVATE glfw glad glm_headers OpenGL::GL)

@@ -1,215 +1,91 @@
 #include "Camera.hpp"
-
+#include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 
-Camera::Camera()
-    : position(0.0f, 1.65f, 4.0f)
-{
+Camera::Camera() {
     updateVectors();
 }
 
-void Camera::update(
-    GLFWwindow* window,
-    float deltaTime
-)
-{
+void Camera::update(GLFWwindow* window, float dt) {
     processMouse(window);
-
     updateVectors();
-
-    processKeyboard(window, deltaTime);
-
-    // Smooth transitions
-    float alpha =
-        1.0f - std::exp(-8.0f * deltaTime);
-
-    position.y +=
-        (targetHeight - position.y) * alpha;
-
-    roll +=
-        (targetRoll - roll) * alpha;
-
+    processKeyboard(window, dt);
     updateVectors();
 }
 
-void Camera::processMouse(GLFWwindow* window)
-{
-    double mouseX;
-    double mouseY;
-
-    glfwGetCursorPos(
-        window,
-        &mouseX,
-        &mouseY
-    );
-
-    if (firstMouse)
-    {
-        lastMouseX = mouseX;
-        lastMouseY = mouseY;
-
+void Camera::processMouse(GLFWwindow* window) {
+    double x, y;
+    glfwGetCursorPos(window, &x, &y);
+    if (firstMouse) {
+        lastX = x;
+        lastY = y;
         firstMouse = false;
-        return;
     }
 
-    float offsetX = static_cast<float>(
-        mouseX - lastMouseX
-    );
-
-    float offsetY = static_cast<float>(
-        lastMouseY - mouseY
-    );
-
-    lastMouseX = mouseX;
-    lastMouseY = mouseY;
-
-    yaw += offsetX * mouseSensitivity;
-    pitch += offsetY * mouseSensitivity;
-
-    pitch = std::clamp(
-        pitch,
-        -89.0f,
-        89.0f
-    );
+    yaw += static_cast<float>(x - lastX) * sensitivity;
+    pitch += static_cast<float>(lastY - y) * sensitivity;
+    pitch = std::clamp(pitch, -89.0f, 89.0f);
+    lastX = x;
+    lastY = y;
 }
 
-void Camera::processKeyboard(
-    GLFWwindow* window,
-    float deltaTime
-)
-{
-    glm::vec3 horizontalFront =
-        glm::normalize(
-            glm::vec3(
-                front.x,
-                0.0f,
-                front.z
-            )
-        );
+void Camera::processKeyboard(GLFWwindow* window, float dt) {
+    bool crouch = glfwGetKey(window, GLFW_KEY_LEFT_CONTROL) == GLFW_PRESS;
+    bool sprint = glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS;
+    float speed = crouch ? 1.5f : (sprint ? 5.5f : 3.5f);
 
-    glm::vec3 horizontalRight =
-        glm::normalize(
-            glm::cross(
-                horizontalFront,
-                worldUp
-            )
-        );
+    glm::vec3 forward = glm::normalize(glm::vec3(front.x, 0.0f, front.z));
+    glm::vec3 lateral = glm::normalize(glm::cross(forward, worldUp));
+    glm::vec3 movement(0.0f);
 
-    glm::vec3 direction(0.0f);
+    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS) movement += forward;
+    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS) movement -= forward;
+    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS) movement += lateral;
+    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS) movement -= lateral;
 
-    if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
-        direction += horizontalFront;
+    if (glm::dot(movement, movement) > 0.0f)
+        position += glm::normalize(movement) * speed * dt;
 
-    if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
-        direction -= horizontalFront;
+    float targetHeight = crouch ? 0.95f : 1.65f;
+    float targetRoll = 0.0f;
+    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS) targetRoll = -12.0f;
+    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS) targetRoll = 12.0f;
 
-    if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
-        direction += horizontalRight;
-
-    if (glfwGetKey(window, GLFW_KEY_A) == GLFW_PRESS)
-        direction -= horizontalRight;
-
-    bool crouching =
-        glfwGetKey(
-            window,
-            GLFW_KEY_LEFT_CONTROL
-        ) == GLFW_PRESS;
-
-    bool running =
-        glfwGetKey(
-            window,
-            GLFW_KEY_LEFT_SHIFT
-        ) == GLFW_PRESS;
-
-    float speed = movementSpeed;
-
-    if (crouching)
-        speed = 0.65f;
-    else if (running)
-        speed = 2.5f;
-
-    if (glm::length(direction) > 0.0f)
-    {
-        position +=
-            glm::normalize(direction)
-            * speed
-            * deltaTime;
-    }
-
-    targetHeight = crouching
-        ? crouchingHeight
-        : standingHeight;
-
-    targetRoll = 0.0f;
-
-    if (glfwGetKey(window, GLFW_KEY_Q) == GLFW_PRESS)
-        targetRoll += 12.0f;
-
-    if (glfwGetKey(window, GLFW_KEY_E) == GLFW_PRESS)
-        targetRoll -= 12.0f;
+    float alpha = 1.0f - std::exp(-12.0f * dt);
+    position.y += (targetHeight - position.y) * alpha;
+    roll += (targetRoll - roll) * alpha;
 }
 
-void Camera::updateVectors()
-{
-    glm::vec3 direction;
+void Camera::updateVectors() {
+    float y = glm::radians(yaw);
+    float p = glm::radians(pitch);
+    float r = glm::radians(roll);
 
-    direction.x =
-        std::cos(glm::radians(yaw))
-        * std::cos(glm::radians(pitch));
+    front = glm::normalize(glm::vec3(
+        std::cos(y) * std::cos(p),
+        std::sin(p),
+        std::sin(y) * std::cos(p)));
 
-    direction.y =
-        std::sin(glm::radians(pitch));
-
-    direction.z =
-        std::sin(glm::radians(yaw))
-        * std::cos(glm::radians(pitch));
-
-    front = glm::normalize(direction);
-
-    glm::vec3 baseRight =
-        glm::normalize(
-            glm::cross(front, worldUp)
-        );
-
-    glm::vec3 baseUp =
-        glm::normalize(
-            glm::cross(baseRight, front)
-        );
-
-    float angle = glm::radians(roll);
-
-    right =
-        baseRight * std::cos(angle)
-        - baseUp * std::sin(angle);
-
-    up =
-        baseRight * std::sin(angle)
-        + baseUp * std::cos(angle);
+    glm::vec3 baseRight = glm::normalize(glm::cross(front, worldUp));
+    glm::vec3 baseUp = glm::normalize(glm::cross(baseRight, front));
+    right = baseRight * std::cos(r) + baseUp * std::sin(r);
+    up = glm::normalize(glm::cross(right, front));
 }
 
-glm::mat4 Camera::getViewMatrix() const
-{
-    return glm::lookAt(
-        position,
-        position + front,
-        up
-    );
+void Camera::setPosition(const glm::vec3& value) {
+    position = value;
 }
 
-glm::mat4 Camera::getProjectionMatrix(
-    float aspectRatio
-) const
-{
-    return glm::perspective(
-        glm::radians(fieldOfView),
-        aspectRatio,
-        0.01f,
-        100.0f
-    );
-}
-
-glm::vec3 Camera::getPosition() const
-{
+glm::vec3 Camera::getPosition() const {
     return position;
+}
+
+glm::mat4 Camera::getViewMatrix() const {
+    return glm::lookAt(position, position + front, up);
+}
+
+glm::mat4 Camera::getProjectionMatrix(float aspectRatio) const {
+    return glm::perspective(glm::radians(fov),
+        std::max(aspectRatio, 0.001f), 0.02f, 50.0f);
 }

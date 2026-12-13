@@ -1,7 +1,6 @@
 #pragma once
 
 #include <glad/glad.h>
-
 #include <glm/glm.hpp>
 
 class Shader
@@ -22,6 +21,16 @@ public:
     void setMat4(
         const char* name,
         const glm::mat4& matrix
+    ) const;
+
+    void setVec3(
+        const char* name,
+        const glm::vec3& value
+    ) const;
+
+    void setFloat(
+        const char* name,
+        float value
     ) const;
 
 private:

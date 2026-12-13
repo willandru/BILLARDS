@@ -50,7 +50,7 @@ Shader::Shader(
 
     if (!success)
     {
-        char log[2048];
+        char log[2048] = {};
 
         glGetProgramInfoLog(
             program,
@@ -61,6 +61,8 @@ Shader::Shader(
 
         glDeleteProgram(program);
 
+        program = 0;
+
         throw std::runtime_error(
             std::string("Shader linking error: ")
             + log
@@ -70,7 +72,10 @@ Shader::Shader(
 
 Shader::~Shader()
 {
-    glDeleteProgram(program);
+    if (program != 0)
+    {
+        glDeleteProgram(program);
+    }
 }
 
 GLuint Shader::compile(
@@ -99,7 +104,7 @@ GLuint Shader::compile(
 
     if (!success)
     {
-        char log[2048];
+        char log[2048] = {};
 
         glGetShaderInfoLog(
             shader,
@@ -134,5 +139,28 @@ void Shader::setMat4(
         1,
         GL_FALSE,
         glm::value_ptr(matrix)
+    );
+}
+
+void Shader::setVec3(
+    const char* name,
+    const glm::vec3& value
+) const
+{
+    glUniform3fv(
+        glGetUniformLocation(program, name),
+        1,
+        glm::value_ptr(value)
+    );
+}
+
+void Shader::setFloat(
+    const char* name,
+    float value
+) const
+{
+    glUniform1f(
+        glGetUniformLocation(program, name),
+        value
     );
 }
