@@ -13,10 +13,16 @@ set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(externals/glfw-3.4)
 
 add_library(glad STATIC externals/glad/src/glad.c)
-target_include_directories(glad PUBLIC externals/glad/include)
+
+target_include_directories(glad PUBLIC
+    externals/glad/include
+)
 
 add_library(glm_headers INTERFACE)
-target_include_directories(glm_headers INTERFACE externals/glm)
+
+target_include_directories(glm_headers INTERFACE
+    externals/glm
+)
 
 find_package(OpenGL REQUIRED)
 
@@ -39,6 +45,7 @@ add_executable(Billards
     src/Hand.cpp
     src/Interaction.cpp
     src/Player.cpp
+    src/Physics.cpp
 )
 
 target_include_directories(Billards PRIVATE src)
