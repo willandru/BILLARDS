@@ -11,7 +11,11 @@
 struct ShootingPose {
     bool valid = false;
     float elevation = 0.0f;
+    float azimuth = 0.0f;
+    glm::vec2 contact{0.0f};
     glm::vec3 direction{0.0f,0.0f,-1.0f};
+    glm::vec3 contactPoint{0.0f};
+    glm::vec3 contactOffset{0.0f};
     glm::vec3 tip{0.0f};
     glm::vec3 butt{0.0f};
     glm::vec3 bridge{0.0f};
@@ -25,8 +29,10 @@ struct ShootingPose {
         const glm::vec3& axis,
         const glm::vec3& reference) {
         glm::vec3 y = glm::normalize(axis);
-        glm::vec3 x = glm::normalize(glm::cross(y,reference));
-        glm::vec3 z = glm::normalize(glm::cross(x,y));
+        glm::vec3 x = glm::normalize(
+            glm::cross(y,reference));
+        glm::vec3 z = glm::normalize(
+            glm::cross(x,y));
         glm::mat4 model(1.0f);
         model[0] = glm::vec4(x,0.0f);
         model[1] = glm::vec4(y,0.0f);
@@ -52,95 +58,184 @@ struct ShootingPose {
         const Ball& ball,
         const glm::vec3& cameraPosition,
         const glm::vec3& tableOrigin,
-        const TableConfig& tableConfig) {
+        const TableConfig& tableConfig,
+        float yawOffset = 0.0f,
+        float requestedElevation = 5.0f,
+        glm::vec2 contact = glm::vec2(0.0f)) {
+
         ShootingPose pose;
         const glm::vec3 up(0,1,0);
         constexpr float tipGap = 0.015f;
         constexpr float gripDistance = 0.22f;
+        constexpr float maximumElevation = 35.0f;
+        constexpr float maximumContact = 0.65f;
+
         glm::vec3 forward = ball.position-cameraPosition;
         forward.y = 0.0f;
+
         if (glm::length(forward)<0.001f)
             return pose;
+
         forward = glm::normalize(forward);
-        float clothHeight = tableOrigin.y+tableConfig.height;
+
+        glm::mat4 rotation = glm::rotate(
+            glm::mat4(1.0f),
+            glm::radians(yawOffset),up);
+
+        forward = glm::normalize(
+            glm::vec3(rotation*glm::vec4(forward,0.0f)));
+
+        float contactLength = glm::length(contact);
+
+        if (contactLength>maximumContact)
+            contact *= maximumContact/contactLength;
+
+        float clothHeight =
+            tableOrigin.y+tableConfig.height;
+
+        float railHeight = clothHeight+0.055f;
         float halfWidth = tableConfig.width*0.5f;
         float halfLength = tableConfig.length*0.5f;
-        float bridgeDistance = 0.20f;
-        glm::vec3 support = ball.position-forward*bridgeDistance;
-        // Keep the bridge inside the playable surface.
-        while (bridgeDistance>0.06f) {
-            support = ball.position-forward*bridgeDistance;
-            glm::vec3 local = support-tableOrigin;
-            if (std::abs(local.x)<halfWidth-0.045f &&
-                std::abs(local.z)<halfLength-0.045f)
-                break;
-            bridgeDistance -= 0.005f;
-        }
-        glm::vec3 local = support-tableOrigin;
-        if (std::abs(local.x)>=halfWidth-0.045f ||
-            std::abs(local.z)>=halfLength-0.045f)
-            return pose;
-        // Raise the butt enough to clear the rail.
-        float angle = glm::radians(5.0f);
-        float railHeight = clothHeight+0.055f;
-        for (int i=0;i<50;++i) {
+
+        float initialElevation = std::clamp(
+            requestedElevation,0.0f,maximumElevation);
+
+        for (float elevation=initialElevation;
+            elevation<=maximumElevation+0.001f;
+            elevation+=0.5f) {
+
+            float angle = glm::radians(elevation);
+
             glm::vec3 axis = glm::normalize(
-                forward*std::cos(angle)-up*std::sin(angle));
-            glm::vec3 tip = ball.position-axis*(ball.radius+tipGap);
+                forward*std::cos(angle)-
+                up*std::sin(angle));
+
+            glm::vec3 lateral = glm::normalize(
+                glm::cross(axis,up));
+
+            glm::vec3 vertical = glm::normalize(
+                glm::cross(lateral,axis));
+
+            float x = contact.x*ball.radius;
+            float y = contact.y*ball.radius;
+
+            float depth = std::sqrt(std::max(
+                ball.radius*ball.radius-x*x-y*y,
+                0.0f));
+
+            glm::vec3 offset =
+                lateral*x+vertical*y-axis*depth;
+
+            glm::vec3 contactPoint =
+                ball.position+offset;
+
+            glm::vec3 tip =
+                contactPoint-axis*tipGap;
+
             bool clear = true;
-            for (float s=0.0f;s<Cue::length;s+=0.01f) {
+
+            for (float s=0.0f;s<=Cue::length;s+=0.01f) {
                 glm::vec3 p = tip-axis*s;
                 glm::vec3 q = p-tableOrigin;
+
+                float radius = glm::mix(
+                    Cue::tipRadius,
+                    Cue::buttRadius,
+                    s/Cue::length);
+
                 bool outside =
                     std::abs(q.x)>halfWidth ||
                     std::abs(q.z)>halfLength;
+
                 bool overRail =
-                    std::abs(q.x)<halfWidth+tableConfig.railWidth &&
-                    std::abs(q.z)<halfLength+tableConfig.railWidth;
+                    std::abs(q.x)<
+                        halfWidth+tableConfig.railWidth &&
+                    std::abs(q.z)<
+                        halfLength+tableConfig.railWidth;
+
+                if (p.y-radius<clothHeight &&
+                    !outside) {
+                    clear = false;
+                    break;
+                }
+
                 if (outside && overRail &&
-                    p.y-Cue::buttRadius<railHeight) {
+                    p.y-radius<railHeight) {
                     clear = false;
                     break;
                 }
             }
-            if (clear) {
-                pose.valid = true;
-                break;
+
+            if (!clear)
+                continue;
+
+            glm::vec3 bridge(0.0f);
+            bool bridgeValid = false;
+
+            for (float distance=0.20f;
+                distance>=0.06f;
+                distance-=0.005f) {
+
+                glm::vec3 candidate =
+                    tip-axis*distance;
+
+                glm::vec3 local =
+                    candidate-tableOrigin;
+
+                float height =
+                    candidate.y-clothHeight;
+
+                if (std::abs(local.x)<
+                        halfWidth-0.045f &&
+                    std::abs(local.z)<
+                        halfLength-0.045f &&
+                    height>=0.025f &&
+                    height<=0.20f) {
+                    bridge = candidate;
+                    bridgeValid = true;
+                    break;
+                }
             }
-            angle += glm::radians(0.5f);
-        }
-        if (!pose.valid)
+
+            if (!bridgeValid)
+                continue;
+
+            pose.valid = true;
+            pose.elevation = elevation;
+            pose.azimuth = yawOffset;
+            pose.contact = contact;
+            pose.direction = axis;
+            pose.contactOffset = offset;
+            pose.contactPoint = contactPoint;
+            pose.tip = tip;
+            pose.butt = tip-axis*Cue::length;
+            pose.grip = pose.butt+axis*gripDistance;
+            pose.bridge = bridge;
+
+            pose.cueModel = frame(
+                pose.butt,axis,up);
+
+            pose.rightModel = frame(
+                pose.grip,axis,up);
+
+            pose.rightModel = glm::translate(
+                pose.rightModel,
+                {0.0f,0.0f,-0.029f});
+
+            pose.leftModel = frame(
+                {bridge.x,clothHeight,bridge.z},
+                forward,-up);
+
+            float bridgeHeight =
+                bridge.y-clothHeight;
+
+            pose.leftModel = glm::scale(
+                pose.leftModel,
+                {1.0f,1.0f,bridgeHeight/0.055f});
+
             return pose;
-        pose.elevation = glm::degrees(angle);
-        pose.direction = glm::normalize(
-            forward*std::cos(angle)-up*std::sin(angle));
-        pose.tip = ball.position-
-            pose.direction*(ball.radius+tipGap);
-        pose.butt = pose.tip-pose.direction*Cue::length;
-        pose.grip = pose.butt+pose.direction*gripDistance;
-        float bridgeAxisDistance =
-            bridgeDistance/std::cos(angle)-
-            (ball.radius+tipGap);
-        pose.bridge = pose.tip-
-            pose.direction*std::max(bridgeAxisDistance,0.0f);
-        glm::vec3 lateral = glm::normalize(
-            glm::cross(forward,up));
-        pose.cueModel = frame(
-            pose.butt,pose.direction,up);
-        // The existing right-hand grip holds the cue at local Z=0.029.
-        pose.rightModel = frame(
-            pose.grip,pose.direction,up);
-        pose.rightModel = glm::translate(
-            pose.rightModel,{0.0f,0.0f,-0.029f});
-        // Bridge mesh: local +Y points forward and +Z points down.
-        pose.leftModel = frame(
-            {pose.bridge.x,clothHeight,pose.bridge.z},
-            forward,-up);
-        // Match the bridge opening to the cue axis.
-        float bridgeHeight = pose.bridge.y-clothHeight;
-        pose.leftModel = glm::scale(
-            pose.leftModel,
-            {1.0f,1.0f,std::max(bridgeHeight/0.055f,0.5f)});
+        }
+
         return pose;
     }
 };

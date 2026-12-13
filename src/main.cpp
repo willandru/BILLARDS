@@ -13,6 +13,7 @@
 #include "Physics.hpp"
 #include "Shooting.hpp"
 #include "ShootingPose.hpp"
+#include "AimController.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
@@ -125,45 +126,62 @@ int main() {
         constexpr float roomWidth = 10.0f;
         constexpr float roomLength = 8.0f;
         constexpr float roomHeight = 3.0f;
+
         Window window(1280,720,"Billards");
         Camera camera;
         Shader shader(
             vertexShaderSource,fragmentShaderSource);
+
         const glm::vec3 caromPosition(-2.5f,0,0);
         const glm::vec3 poolPosition(2.5f,0,0);
+
         const TableConfig caromConfig =
             TableConfig::threeCushion();
+
         const TableConfig poolConfig =
             TableConfig::eightBall();
+
         Room room(roomWidth,roomLength,roomHeight);
         Table carom(caromPosition,caromConfig);
         Table pool(poolPosition,poolConfig);
+
         CueRack rack({
             0.0f,0.35f,-roomLength*0.5f+0.005f
         });
+
         Collision collision(
             roomWidth,roomLength,0.25f);
+
         collision.addObstacle(
             carom.getCenter(),carom.getOuterSize());
+
         collision.addObstacle(
             pool.getCenter(),pool.getOuterSize());
+
         MeshData data;
         room.build(data);
         carom.build(data);
         pool.build(data);
         rack.build(data);
         Mesh scene(data);
+
         std::vector<Ball> balls =
             BallFactory::threeCushion(
                 caromPosition,caromConfig.height);
+
         const std::size_t caromCount = balls.size();
+
         std::vector<Ball> poolBalls =
             BallFactory::eightBall(
                 poolPosition,poolConfig.height);
+
         const std::size_t poolCount = poolBalls.size();
+
         balls.insert(
             balls.end(),poolBalls.begin(),poolBalls.end());
+
         BallRenderer ballRenderer;
+
         PhysicsConfig physicsConfig;
         physicsConfig.gravity = 9.81f;
         physicsConfig.ballRestitution = 0.95f;
@@ -174,37 +192,65 @@ int main() {
         physicsConfig.rollingResistance = 0.015f;
         physicsConfig.spinDeceleration = 5.0f;
         physicsConfig.solverIterations = 6;
+
         Physics physics(balls,physicsConfig);
+
         physics.addTable(
             caromPosition,caromConfig,0,caromCount);
+
         physics.addTable(
             poolPosition,poolConfig,caromCount,poolCount);
+
         std::vector<ChalkSurface> surfaces =
             ChalkPlacement::createSurfaces(
                 caromPosition,caromConfig);
+
         std::vector<ChalkSurface> poolSurfaces =
             ChalkPlacement::createSurfaces(
                 poolPosition,poolConfig);
+
         surfaces.insert(
             surfaces.end(),
             poolSurfaces.begin(),poolSurfaces.end());
+
         Player player(
             rack.createCues(),
             Chalk::create(
-                caromPosition,caromConfig.height,
-                poolPosition,poolConfig.height),
+                caromPosition,
+                caromConfig.height,
+                poolPosition,
+                poolConfig.height),
             std::move(surfaces));
+
         ShootingConfig shootingConfig;
         shootingConfig.maximumDistance = 0.85f;
         shootingConfig.maximumBallDistance = 2.50f;
         shootingConfig.eyeHeightAboveCloth = 0.25f;
         shootingConfig.transitionSpeed = 9.0f;
+
         Shooting shooting(shootingConfig);
+
         shooting.addTable(
             caromPosition,caromConfig,0);
+
         shooting.addTable(
             poolPosition,poolConfig,3);
+
+        AimConfig aimConfig;
+        aimConfig.yawSensitivity = 0.08f;
+        aimConfig.pitchSensitivity = 0.06f;
+        aimConfig.maximumYaw = 35.0f;
+        aimConfig.minimumElevation = 0.0f;
+        aimConfig.maximumElevation = 35.0f;
+        aimConfig.contactSpeed = 0.65f;
+        aimConfig.maximumContactOffset = 0.65f;
+
+        AimController aim(aimConfig);
+
         ShootingPose currentPose;
+        glm::vec3 aimOrigin(0.0f);
+        bool aimBlocked = false;
+
         std::cout
             << "Billards initialized successfully\n"
             << "OpenGL: " << glGetString(GL_VERSION) << '\n'
@@ -221,16 +267,25 @@ int main() {
             << "R: Reset balls\n"
             << "F: Accessory interaction\n"
             << "Right mouse: Shooting stance\n"
-            << "Put down chalk before aiming\n";
+            << "\nAiming controls:\n"
+            << "Mouse X: Cue direction\n"
+            << "Mouse Y: Cue elevation\n"
+            << "W/S: Vertical contact offset\n"
+            << "A/D: Horizontal contact offset\n"
+            << "C: Center contact point\n";
+
         MeshData{}.vertices.swap(data.vertices);
         MeshData{}.indices.swap(data.indices);
+
         glEnable(GL_DEPTH_TEST);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glFrontFace(GL_CCW);
         glEnable(GL_MULTISAMPLE);
         glDisable(GL_FRAMEBUFFER_SRGB);
+
         GLFWwindow* handle = window.getHandle();
+
         bool vsync = true;
         bool previousV = false;
         bool previous1 = false;
@@ -238,100 +293,130 @@ int main() {
         bool previous3 = false;
         bool previousR = false;
         bool previousShooting = false;
+
         glfwSwapInterval(1);
+
         double lastTime = glfwGetTime();
         double fpsTimer = lastTime;
         int frames = 0;
+
         while (!window.shouldClose()) {
             double now = glfwGetTime();
+
             double frameDt =
                 std::clamp(now-lastTime,0.0,0.10);
+
             float dt = static_cast<float>(frameDt);
             lastTime = now;
+
             window.pollEvents();
+
             if (glfwGetKey(handle,GLFW_KEY_ESCAPE)
                 ==GLFW_PRESS) {
                 glfwSetWindowShouldClose(
                     handle,GLFW_TRUE);
             }
+
             if (keyPressed(handle,GLFW_KEY_V,previousV)) {
                 vsync = !vsync;
                 glfwSwapInterval(vsync ? 1 : 0);
             }
+
             bool resetPressed =
                 keyPressed(handle,GLFW_KEY_R,previousR);
+
             bool caromPressed =
                 keyPressed(handle,GLFW_KEY_1,previous1);
+
             bool poolPressed =
                 keyPressed(handle,GLFW_KEY_2,previous2);
+
             bool spinPressed =
                 keyPressed(handle,GLFW_KEY_3,previous3);
+
             if (!shooting.isActive()) {
                 if (resetPressed) {
                     physics.reset();
                     std::cout << "Balls reset\n";
                 }
+
                 if (caromPressed && !physics.isMoving(0)) {
                     glm::vec3 direction = glm::normalize(
                         glm::vec3(0.18f,0.0f,-1.42f));
-                    constexpr float speed = 3.0f;
-                    glm::vec3 impulse =
-                        direction*balls[0].mass*speed;
-                    physics.strike(0,impulse);
+
+                    physics.strike(
+                        0,direction*balls[0].mass*3.0f);
                 }
+
                 if (poolPressed && !physics.isMoving(1)) {
                     glm::vec3 direction(0,0,-1);
-                    constexpr float speed = 5.0f;
-                    glm::vec3 impulse =
-                        direction*balls[caromCount].mass*speed;
-                    physics.strike(3,impulse);
+
+                    physics.strike(
+                        3,direction*
+                        balls[caromCount].mass*5.0f);
                 }
+
                 if (spinPressed && !physics.isMoving(0)) {
                     glm::vec3 direction = glm::normalize(
                         glm::vec3(0.65f,0.0f,-1.0f));
+
                     glm::vec3 lateral = glm::normalize(
                         glm::cross(glm::vec3(0,1,0),direction));
-                    constexpr float speed = 3.5f;
+
                     float radius = balls[0].radius;
+
                     glm::vec3 offset =
                         -direction*radius*0.8660254f+
                         lateral*radius*0.50f;
-                    glm::vec3 impulse =
-                        direction*balls[0].mass*speed;
-                    physics.strike(0,impulse,offset);
+
+                    physics.strike(
+                        0,direction*balls[0].mass*3.5f,
+                        offset);
                 }
             }
+
             physics.update(frameDt);
-            // The left hand must be available for the bridge.
+
             bool canAim =
                 player.hasCue() && !player.hasChalk();
+
             shooting.update(
                 handle,camera,balls,canAim,dt);
+
             bool poseActive =
                 shooting.getState()==ShootingState::Entering ||
                 shooting.getState()==ShootingState::Aiming;
-            // Calculate the world-space pose when entering.
+
             if (poseActive && !previousShooting) {
                 currentPose = ShootingPose{};
+                aimOrigin = camera.getPosition();
+                aimBlocked = false;
+                aim.end();
+
                 const Ball* cueBall =
                     findBall(balls,shooting.getCueBallId());
+
                 if (cueBall) {
-                    int tableIndex = shooting.getTableIndex();
+                    int tableIndex =
+                        shooting.getTableIndex();
+
                     const glm::vec3& origin =
-                        tableIndex==0 ? caromPosition : poolPosition;
+                        tableIndex==0 ?
+                        caromPosition : poolPosition;
+
                     const TableConfig& config =
-                        tableIndex==0 ? caromConfig : poolConfig;
+                        tableIndex==0 ?
+                        caromConfig : poolConfig;
+
                     currentPose = ShootingPose::calculate(
-                        *cueBall,camera.getPosition(),origin,config);
+                        *cueBall,aimOrigin,origin,config);
+
                     if (currentPose.valid) {
                         std::cout
                             << "Shooting pose ready\n"
                             << "Cue elevation: "
-                            << currentPose.elevation << " degrees\n"
-                            << "Cue tip: "
-                            << currentPose.tip.x << ", "
-                            << currentPose.tip.y << ", "
-                            << currentPose.tip.z << '\n';
+                            << currentPose.elevation
+                            << " degrees\n";
                     } else {
                         std::cout
                             << "Invalid bridge position. "
@@ -339,55 +424,128 @@ int main() {
                     }
                 }
             }
+
+            if (shooting.isAiming()) {
+                if (!aim.isActive()) {
+                    aim.begin(
+                        handle,
+                        currentPose.valid ?
+                        currentPose.elevation : 5.0f);
+                }
+
+                aim.update(handle,dt);
+
+                const Ball* cueBall =
+                    findBall(balls,shooting.getCueBallId());
+
+                if (cueBall) {
+                    int tableIndex =
+                        shooting.getTableIndex();
+
+                    const glm::vec3& origin =
+                        tableIndex==0 ?
+                        caromPosition : poolPosition;
+
+                    const TableConfig& config =
+                        tableIndex==0 ?
+                        caromConfig : poolConfig;
+
+                    ShootingPose candidate =
+                        ShootingPose::calculate(
+                            *cueBall,
+                            aimOrigin,
+                            origin,
+                            config,
+                            aim.getYaw(),
+                            aim.getElevation(),
+                            aim.getContact());
+
+                    aimBlocked = !candidate.valid;
+
+                    if (candidate.valid)
+                        currentPose = candidate;
+                }
+            } else {
+                aim.end();
+            }
+
             previousShooting = poseActive;
+
             player.setShootingPose(
                 currentPose,poseActive,dt);
+
             if (!shooting.isActive()) {
-                glm::vec3 previous = camera.getPosition();
+                glm::vec3 previous =
+                    camera.getPosition();
+
                 camera.update(handle,dt);
+
                 camera.setPosition(
                     collision.resolve(
                         previous,camera.getPosition()));
             }
+
             int framebufferWidth;
             int framebufferHeight;
+
             glfwGetFramebufferSize(
                 handle,&framebufferWidth,&framebufferHeight);
+
             if (framebufferWidth==0 ||
                 framebufferHeight==0) {
                 glfwWaitEventsTimeout(0.05);
                 continue;
             }
+
             float aspect =
                 static_cast<float>(framebufferWidth)/
                 framebufferHeight;
-            glm::mat4 view = camera.getViewMatrix();
+
+            glm::mat4 view =
+                camera.getViewMatrix();
+
             glm::mat4 projection =
                 camera.getProjectionMatrix(aspect);
-            glm::vec3 cameraPosition = camera.getPosition();
+
+            glm::vec3 cameraPosition =
+                camera.getPosition();
+
             player.update(handle,view,dt);
+
             glClearColor(0.035f,0.035f,0.04f,1.0f);
             glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+
             shader.use();
             shader.setMat4("view",view);
             shader.setMat4("projection",projection);
             shader.setVec3("cameraPosition",cameraPosition);
+
             scene.draw();
+
             ballRenderer.draw(
                 balls,view,projection,cameraPosition);
+
             player.draw(
                 view,projection,cameraPosition);
+
             window.swapBuffers();
+
             ++frames;
-            double elapsed = glfwGetTime()-fpsTimer;
+
+            double elapsed =
+                glfwGetTime()-fpsTimer;
+
             if (elapsed>=1.0) {
                 double fps = frames/elapsed;
                 int activeBalls = 0;
+
                 for (const Ball& ball : balls) {
                     if (ball.active)
                         ++activeBalls;
                 }
+
                 std::ostringstream title;
+
                 title
                     << "Billards | FPS: "
                     << static_cast<int>(fps)
@@ -404,23 +562,40 @@ int main() {
                     << (player.hasChalk()?"YES":"NO")
                     << " | Stance: "
                     << shootingStateName(shooting.getState());
+
                 if (poseActive) {
                     title << " | Pose: "
-                        << (currentPose.valid?"VALID":"INVALID");
+                        << (!currentPose.valid ? "INVALID" :
+                            aimBlocked ? "BLOCKED" : "VALID");
+
                     if (currentPose.valid) {
-                        title << " | Elevation: "
-                            << currentPose.elevation << " deg";
+                        title
+                            << " | Yaw: "
+                            << currentPose.azimuth
+                            << " deg"
+                            << " | Elevation: "
+                            << currentPose.elevation
+                            << " deg"
+                            << " | Contact X: "
+                            << currentPose.contact.x
+                            << " | Contact Y: "
+                            << currentPose.contact.y;
                     }
                 }
+
                 glfwSetWindowTitle(
                     handle,title.str().c_str());
+
                 frames = 0;
                 fpsTimer = glfwGetTime();
             }
         }
+
         return 0;
+
     } catch (const std::exception& e) {
-        std::cerr << "Fatal error: "
+        std::cerr
+            << "Fatal error: "
             << e.what() << '\n';
         return 1;
     }
